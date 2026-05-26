@@ -1,0 +1,664 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>极简周视图设备预约</title>
+    <style>
+        :root {
+            --primary: #0078d4;
+            --bg: #f8f9fa;
+            --sidebar-w: 260px;
+            --border: #e9ecef;
+            --text: #343a40;
+            --busy-color: #ffebee;
+            --busy-border: #ef5350;
+            --maint-color: #f5f5f5;
+        }
+
+        body { margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; background: var(--bg); height: 100vh; display: flex; overflow: hidden; color: var(--text); }
+
+        /* --- 左侧：带搜索的设备栏 --- */
+        .sidebar {
+            width: var(--sidebar-w);
+            background: white;
+            border-right: 1px solid var(--border);
+            display: flex;
+            flex-direction: column;
+            z-index: 20;
+            box-shadow: 2px 0 10px rgba(0,0,0,0.02);
+        }
+
+        .search-box {
+            padding: 15px;
+            border-bottom: 1px solid var(--border);
+        }
+        .search-input {
+            width: 100%;
+            padding: 10px 12px;
+            border: 1px solid var(--border);
+            border-radius: 6px;
+            background: #f8f9fa;
+            font-size: 14px;
+            outline: none;
+            transition: border 0.2s;
+            box-sizing: border-box;
+        }
+        .search-input:focus { border-color: var(--primary); background: white; }
+
+        .dev-list { flex: 1; overflow-y: auto; padding: 10px 0; }
+        .dev-item {
+            padding: 12px 20px;
+            cursor: pointer;
+            border-left: 3px solid transparent;
+            transition: all 0.2s;
+        }
+        .dev-item:hover { background: #f8f9fa; }
+        .dev-item.active { background: #e3f2fd; border-left-color: var(--primary); }
+        
+        .dev-name { font-weight: 600; font-size: 14px; margin-bottom: 4px; }
+        .dev-status { font-size: 12px; display: flex; align-items: center; gap: 6px; }
+        .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+        .dot.idle { background: #4caf50; }
+        .dot.busy { background: #ef5350; animation: pulse 1.5s infinite; }
+        .dot.maint { background: #9e9e9e; }
+
+        @keyframes pulse { 0% { opacity: 1; } 50% { opacity: 0.4; } 100% { opacity: 1; } }
+
+        /* --- 右侧：极简周视图 --- */
+        .main-area { flex: 1; display: flex; flex-direction: column; overflow: hidden; position: relative; }
+        
+        .header-bar {
+            height: 60px;
+            background: white;
+            border-bottom: 1px solid var(--border);
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            padding: 0 25px;
+            flex-shrink: 0;
+        }
+        .view-title { font-size: 18px; font-weight: 600; color: var(--primary); }
+        .clock { font-family: monospace; font-size: 16px; color: #666; }
+
+        .timeline-wrapper {
+            flex: 1;
+            overflow-y: auto;
+            position: relative;
+            background: white;
+        }
+
+        /* 核心布局：Flex行 */
+        .week-row {
+            display: flex;
+            min-height: 840px; /* 14小时 * 60px */
+            position: relative;
+        }
+
+        /* 左侧时间轴 */
+        .time-axis {
+            width: 60px;
+            flex-shrink: 0;
+            border-right: 1px solid var(--border);
+            background: #fafafa;
+            position: sticky;
+            left: 0;
+            z-index: 10;
+        }
+        .hour-mark {
+            height: 60px;
+            border-bottom: 1px solid #eee;
+            box-sizing: border-box;
+            text-align: right;
+            padding-right: 10px;
+            padding-top: 5px;
+            font-size: 12px;
+            color: #999;
+        }
+
+        /* 7天容器 */
+        .days-container {
+            flex: 1;
+            display: flex;
+            position: relative;
+        }
+
+        .day-column {
+            flex: 1;
+            border-right: 1px solid #f5f5f5;
+            position: relative;
+            min-width: 100px;
+        }
+        .day-column:last-child { border-right: none; }
+
+        /* 日期头 (Sticky Top) */
+        .day-header {
+            position: sticky;
+            top: 0;
+            height: 40px;
+            background: white;
+            border-bottom: 1px solid var(--border);
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            font-weight: 600;
+            font-size: 14px;
+            z-index: 5;
+            box-shadow: 0 2px 4px rgba(0,0,0,0.02);
+        }
+        .day-header.today { color: var(--primary); background: #f0f7ff; }
+
+        /* 预约卡片 */
+        .card {
+            position: absolute;
+            left: 4px; right: 4px;
+            background: var(--busy-color);
+            border-left: 3px solid var(--busy-border);
+            border-radius: 4px;
+            padding: 6px 8px;
+            font-size: 12px;
+            box-shadow: 0 2px 5px rgba(0,0,0,0.05);
+            cursor: pointer;
+            overflow: hidden;
+            transition: transform 0.2s, box-shadow 0.2s;
+            z-index: 2;
+        }
+        .card:hover { transform: translateY(-1px); box-shadow: 0 4px 8px rgba(0,0,0,0.1); z-index: 3; }
+        .card-title { font-weight: bold; color: #c62828; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .card-time { font-size: 11px; color: #666; margin-top: 2px; }
+        .card-user { font-size: 11px; color: #333; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+        /* 当前时间线 */
+        .now-line {
+            position: absolute;
+            left: 0; right: 0;
+            border-top: 2px dashed #ef5350;
+            z-index: 4;
+            pointer-events: none;
+        }
+        .now-tag {
+            position: absolute;
+            left: -58px; top: -7px;
+            background: #ef5350;
+            color: white;
+            font-size: 10px;
+            padding: 2px 4px;
+            border-radius: 2px;
+        }
+
+        /* 过去时间遮罩 */
+        .past-mask {
+            position: absolute;
+            top: 0; left: 0; width: 100%;
+            background: rgba(245, 245, 245, 0.5);
+            pointer-events: none;
+            z-index: 1;
+        }
+
+        /* 维修中遮罩 */
+        .maint-mask {
+            position: absolute;
+            top: 40px; bottom: 0; left: 0; right: 0;
+            background: repeating-linear-gradient(45deg, #fff, #fff 10px, #f5f5f5 10px, #f5f5f5 20px);
+            z-index: 10;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            font-size: 20px;
+            color: #bbb;
+            font-weight: bold;
+            pointer-events: none;
+        }
+
+        /* 点击层 */
+        .click-layer {
+            position: absolute;
+            top: 40px; bottom: 0; left: 0; right: 0;
+            z-index: 0;
+            cursor: cell;
+        }
+        .click-layer:hover { background: rgba(0, 120, 212, 0.02); }
+
+        /* 模态框 (保持不变) */
+        .modal-overlay { position: fixed; top:0; left:0; width:100%; height:100%; background:rgba(0,0,0,0.4); display:none; justify-content:center; align-items:center; z-index: 100; backdrop-filter: blur(2px); }
+        .modal { background: white; padding: 25px; border-radius: 8px; width: 320px; box-shadow: 0 10px 30px rgba(0,0,0,0.15); }
+        .form-group { margin-bottom: 15px; }
+        .form-group label { display: block; margin-bottom: 6px; font-weight: 600; font-size: 13px; color: #555; }
+        .form-group input, .form-group select, .form-group textarea { width: 100%; padding: 8px; box-sizing: border-box; border: 1px solid #ddd; border-radius: 4px; font-size: 14px; }
+        .btn-group { display: flex; justify-content: space-between; margin-top: 20px; }
+        button { padding: 8px 16px; border: none; border-radius: 4px; cursor: pointer; font-weight: 600; font-size: 13px; transition: 0.2s; }
+        .btn-save { background: var(--primary); color: white; }
+        .btn-save:hover { background: #005a9e; }
+        .btn-cancel { background: #ef5350; color: white; }
+        .btn-close { background: #e0e0e0; color: #333; }
+        .add-dev-btn { background: transparent; border: 1px solid rgba(255,255,255,0.5); color: white; padding: 4px 8px; font-size: 12px; border-radius: 4px; cursor: pointer; }
+        .add-dev-btn:hover { background: rgba(255,255,255,0.2); }
+
+    </style>
+</head>
+<body>
+
+<!-- 左侧：搜索与设备 -->
+<div class="sidebar">
+    <div style="padding: 15px; background: var(--primary); color: white; display: flex; justify-content: space-between; align-items: center;">
+        <span style="font-weight:bold;">📅 设备预约</span>
+        <button class="add-dev-btn" onclick="openDevMgr()">管理</button>
+    </div>
+    <div class="search-box">
+        <input type="text" class="search-input" id="searchInput" placeholder="🔍 搜索设备名称..." oninput="filterDevices()">
+    </div>
+    <div class="dev-list" id="devList"></div>
+</div>
+
+<!-- 右侧：极简周视图 -->
+<div class="main-area">
+    <div class="header-bar">
+        <div class="view-title" id="viewTitle">请选择设备</div>
+        <div class="clock" id="clock">00:00:00</div>
+    </div>
+    <div class="timeline-wrapper" id="timelineWrapper">
+        <!-- JS 生成 -->
+    </div>
+</div>
+
+<!-- 预约弹窗 -->
+<div class="modal-overlay" id="bookModal">
+    <div class="modal">
+        <h3 id="mTitle" style="margin-top:0; color:var(--primary);">预约时段</h3>
+        <div class="form-group"><label>设备</label><input type="text" id="mDev" disabled style="background:#f5f5f5;"></div>
+        <div class="form-group"><label>日期</label><input type="text" id="mDate" disabled style="background:#f5f5f5;"></div>
+        <div class="form-group">
+            <label>开始时间</label>
+            <select id="mStart"></select>
+        </div>
+        <div class="form-group">
+            <label>结束时间</label>
+            <select id="mEnd"></select>
+        </div>
+        <div class="form-group"><label>姓名</label><input type="text" id="mName" placeholder="您的姓名"></div>
+        <div class="form-group"><label>使用目的</label><textarea id="mPurpose" rows="2" placeholder="例如：测试电压"></textarea></div>
+        <div class="btn-group">
+            <button class="btn-cancel" id="btnDel" style="display:none;" onclick="delBooking()">取消预约</button>
+            <div style="flex:1"></div>
+            <button class="btn-close" onclick="closeModal()">关闭</button>
+            <button class="btn-save" id="btnSave" onclick="saveBooking()">确认预约</button>
+        </div>
+    </div>
+</div>
+
+<!-- 设备管理弹窗 -->
+<div class="modal-overlay" id="devModal">
+    <div class="modal">
+        <h3>设备管理</h3>
+        <div id="devMgrList" style="max-height:200px; overflow-y:auto; margin-bottom:10px;"></div>
+        <div class="form-group">
+            <input type="text" id="newDevName" placeholder="新设备名称">
+            <button onclick="addDev()" style="width:100%; margin-top:5px; background:var(--primary); color:white;">添加设备</button>
+        </div>
+        <button class="btn-close" onclick="document.getElementById('devModal').style.display='none'">关闭</button>
+    </div>
+</div>
+
+<script>
+    // --- 配置 ---
+    const START_H = 8, END_H = 22;
+    
+    // --- 数据 ---
+    let devices = JSON.parse(localStorage.getItem('devs')) || [
+        {id:1, name:"示波器 A", status:"idle"},
+        {id:2, name:"信号发生器 B", status:"idle"},
+        {id:3, name:"频谱分析仪 C", status:"maintenance"},
+        {id:4, name:"逻辑分析仪 D", status:"idle"}
+    ];
+    let bookings = JSON.parse(localStorage.getItem('books')) || [];
+    let activeDevId = null;
+    let ctx = null;
+
+    // --- 初始化 ---
+    window.onload = () => {
+        tick();
+        setInterval(tick, 1000);
+        setInterval(updateStatusUI, 60000);
+        renderSidebar();
+        if(devices.length) selectDev(devices[0].id);
+    };
+
+    function save() {
+        localStorage.setItem('devs', JSON.stringify(devices));
+        localStorage.setItem('books', JSON.stringify(bookings));
+    }
+
+    // --- 时钟 ---
+    function tick() {
+        const now = new Date();
+        document.getElementById('clock').innerText = now.toLocaleTimeString('zh-CN', {hour12:false});
+        updateNowLine(now);
+    }
+
+    // --- 侧边栏与搜索 ---
+    function renderSidebar(filterText = '') {
+        const list = document.getElementById('devList');
+        list.innerHTML = '';
+        
+        const filtered = devices.filter(d => d.name.toLowerCase().includes(filterText.toLowerCase()));
+        
+        if(filtered.length === 0) {
+            list.innerHTML = '<div style="padding:20px; text-align:center; color:#999; font-size:13px;">未找到设备</div>';
+            return;
+        }
+
+        filtered.forEach(d => {
+            const st = getRealStatus(d);
+            const cls = st==='busy'?'busy':(st==='maint'?'maint':'idle');
+            const txt = st==='busy'?'使用中':(st==='maint'?'维修中':'空闲');
+            
+            const div = document.createElement('div');
+            div.className = `dev-item ${d.id===activeDevId?'active':''}`;
+            div.onclick = () => selectDev(d.id);
+            div.innerHTML = `
+                <div class="dev-name">${d.name}</div>
+                <div class="dev-status"><span class="dot ${cls}"></span> ${txt}</div>
+            `;
+            list.appendChild(div);
+        });
+    }
+
+    function filterDevices() {
+        const val = document.getElementById('searchInput').value;
+        renderSidebar(val);
+    }
+
+    function getRealStatus(dev) {
+        if(dev.status === 'maintenance') return 'maint';
+        const now = new Date();
+        const today = now.toISOString().split('T')[0];
+        const curMin = now.getHours()*60 + now.getMinutes();
+        const busy = bookings.some(b => b.devId===dev.id && b.date===today && curMin>=b.start && curMin<b.end);
+        return busy ? 'busy' : 'idle';
+    }
+
+    function updateStatusUI() {
+        // 简单重绘侧边栏以更新状态颜色
+        const val = document.getElementById('searchInput').value;
+        renderSidebar(val);
+    }
+
+    function selectDev(id) {
+        activeDevId = id;
+        // 更新侧边栏高亮
+        const val = document.getElementById('searchInput').value;
+        renderSidebar(val);
+        
+        const d = devices.find(x=>x.id===id);
+        document.getElementById('viewTitle').innerText = d.name;
+        renderTimeline();
+    }
+
+    // --- 极简时间轴渲染 ---
+    function renderTimeline() {
+        const wrap = document.getElementById('timelineWrapper');
+        wrap.innerHTML = '';
+        if(!activeDevId) return;
+
+        const dev = devices.find(d=>d.id===activeDevId);
+        const row = document.createElement('div');
+        row.className = 'week-row';
+
+        // 1. 左侧时间轴
+        const axis = document.createElement('div');
+        axis.className = 'time-axis';
+        for(let h=START_H; h<END_H; h++) {
+            const mark = document.createElement('div');
+            mark.className = 'hour-mark';
+            mark.innerText = `${h}:00`;
+            axis.appendChild(mark);
+        }
+        row.appendChild(axis);
+
+        // 2. 7天列
+        const daysContainer = document.createElement('div');
+        daysContainer.className = 'days-container';
+        
+        const today = new Date();
+        const todayStr = today.toISOString().split('T')[0];
+
+        for(let i=0; i<7; i++) {
+            const d = new Date(today);
+            d.setDate(today.getDate()+i);
+            const ds = d.toISOString().split('T')[0];
+            
+            const col = document.createElement('div');
+            col.className = 'day-column';
+            
+            // 头部
+            const header = document.createElement('div');
+            header.className = `day-header ${ds===todayStr?'today':''}`;
+            header.innerHTML = `${d.getMonth()+1}/${d.getDate()} <small style="font-weight:normal; margin-left:5px; color:#999">周${'日一二三四五六'[d.getDay()]}</small>`;
+            col.appendChild(header);
+
+            // 内容区
+            if(dev.status === 'maintenance') {
+                const mask = document.createElement('div');
+                mask.className = 'maint-mask';
+                mask.innerText = "维修中";
+                col.appendChild(mask);
+            } else {
+                // 点击层
+                const clicker = document.createElement('div');
+                clicker.className = 'click-layer';
+                clicker.onclick = (e) => openModal(ds, null, e.offsetY - 40); // -40 for header height
+                col.appendChild(clicker);
+
+                // 过去时间遮罩
+                if(ds === todayStr) {
+                    const mask = document.createElement('div');
+                    mask.className = 'past-mask';
+                    const nowMin = today.getHours()*60 + today.getMinutes();
+                    const totalMin = (END_H - START_H) * 60;
+                    const pct = Math.max(0, Math.min(1, (nowMin - START_H*60) / totalMin));
+                    mask.style.height = (pct * 100) + '%';
+                    col.appendChild(mask);
+                }
+
+                // 预约卡片
+                const dayBooks = bookings.filter(b => b.devId===activeDevId && b.date===ds);
+                dayBooks.forEach(b => {
+                    const card = document.createElement('div');
+                    card.className = 'card';
+                    const top = b.start - (START_H*60);
+                    const h = b.end - b.start;
+                    card.style.top = `${top}px`;
+                    card.style.height = `${h}px`;
+                    // 最小高度保证可见
+                    if(h < 20) card.style.minHeight = '20px';
+                    
+                    card.innerHTML = `
+                        <div class="card-title">${b.purpose}</div>
+                        <div class="card-time">${fmt(b.start)} - ${fmt(b.end)}</div>
+                        <div class="card-user">👤 ${b.name}</div>
+                    `;
+                    card.onclick = (e) => { e.stopPropagation(); openModal(ds, b); };
+                    col.appendChild(card);
+                });
+            }
+            
+            daysContainer.appendChild(col);
+        }
+        row.appendChild(daysContainer);
+        wrap.appendChild(row);
+
+        // 添加红线
+        const line = document.createElement('div');
+        line.id = 'nowLine';
+        line.className = 'now-line';
+        line.innerHTML = '<div class="now-tag">NOW</div>';
+        wrap.appendChild(line);
+    }
+
+    function updateNowLine(now) {
+        const line = document.getElementById('nowLine');
+        if(!line) return;
+        
+        const todayStr = now.toISOString().split('T')[0];
+        // 查找今天的列
+        const cols = document.querySelectorAll('.day-column');
+        let targetCol = null;
+        
+        // 简单的查找逻辑：根据日期匹配
+        // 由于我们没有给col存data-date，这里重新计算一下索引
+        // 第0列是今天，第1列是明天...
+        // 但如果跨月可能会出错，所以最好还是存data-date。
+        // 修正：在renderTimeline里给col加 dataset.date
+        
+        // 这里为了简化，我们假设红线只画在第一个列（今天）如果它是今天的话
+        // 更稳健的方法：
+        const firstCol = cols[0]; // 假设第一列总是今天（因为我们是循环从今天开始）
+        
+        // 检查第一列是不是今天
+        const d = new Date();
+        if(firstCol) {
+             // 实际上 renderTimeline 里 i=0 就是今天
+             targetCol = firstCol;
+        }
+
+        if(targetCol) {
+            line.style.display = 'block';
+            // 移动到 targetCol 内部以便定位
+            if(line.parentElement !== targetCol) targetCol.appendChild(line);
+            
+            const min = now.getHours()*60 + now.getMinutes();
+            const top = min - (START_H*60);
+            if(top >= 0 && top <= (END_H-START_H)*60) {
+                line.style.top = `${top}px`;
+                line.style.display = 'block';
+            } else {
+                line.style.display = 'none';
+            }
+        }
+    }
+
+    // --- 工具函数 ---
+    function fmt(min) {
+        return `${Math.floor(min/60).toString().padStart(2,'0')}:${(min%60).toString().padStart(2,'0')}`;
+    }
+
+    // --- 弹窗逻辑 ---
+    function openModal(dateStr, booking, clickY = null) {
+        const d = devices.find(x=>x.id===activeDevId);
+        document.getElementById('mDev').value = d.name;
+        document.getElementById('mDate').value = dateStr;
+        
+        const sSel = document.getElementById('mStart');
+        const eSel = document.getElementById('mEnd');
+        sSel.innerHTML = ''; eSel.innerHTML = '';
+
+        const now = new Date();
+        const isToday = (dateStr === now.toISOString().split('T')[0]);
+        const curMin = now.getHours()*60 + now.getMinutes();
+
+        // 15分钟步长
+        for(let m=START_H*60; m<END_H*60; m+=15) {
+            const opt = document.createElement('option');
+            opt.value = m; opt.text = fmt(m);
+            if(isToday && m < curMin) opt.disabled = true;
+            sSel.appendChild(opt);
+        }
+        for(let m=START_H*60+15; m<=END_H*60; m+=15) {
+            const opt = document.createElement('option');
+            opt.value = m; opt.text = fmt(m);
+            eSel.appendChild(opt);
+        }
+
+        if(booking) {
+            document.getElementById('mTitle').innerText = "查看/取消";
+            document.getElementById('mName').value = booking.name;
+            document.getElementById('mPurpose').value = booking.purpose;
+            document.getElementById('mName').disabled = true;
+            document.getElementById('mPurpose').disabled = true;
+            sSel.value = booking.start; eSel.value = booking.end;
+            sSel.disabled = true; eSel.disabled = true;
+            document.getElementById('btnSave').style.display = 'none';
+            document.getElementById('btnDel').style.display = 'block';
+            ctx = { mode: 'view', id: booking.id };
+        } else {
+            document.getElementById('mTitle').innerText = "新建预约";
+            document.getElementById('mName').value = '';
+            document.getElementById('mPurpose').value = '';
+            document.getElementById('mName').disabled = false;
+            document.getElementById('mPurpose').disabled = false;
+            document.getElementById('btnSave').style.display = 'block';
+            document.getElementById('btnDel').style.display = 'none';
+            
+            // 智能预填
+            let start = START_H*60;
+            if(isToday) start = Math.max(START_H*60, Math.ceil(curMin/15)*15);
+            if(clickY) start = Math.max(start, Math.ceil((START_H*60 + clickY)/15)*15);
+            
+            sSel.value = start;
+            eSel.value = start + 60;
+            
+            sSel.onchange = () => {
+                const v = parseInt(sSel.value);
+                Array.from(eSel.options).forEach(o => o.disabled = parseInt(o.value)<=v);
+                if(parseInt(eSel.value)<=v) eSel.value = v+15;
+            };
+            sSel.dispatchEvent(new Event('change'));
+            
+            ctx = { mode: 'new', date: dateStr };
+        }
+        document.getElementById('bookModal').style.display = 'flex';
+    }
+
+    function closeModal() { document.getElementById('bookModal').style.display = 'none'; }
+
+    function saveBooking() {
+        const name = document.getElementById('mName').value;
+        const purpose = document.getElementById('mPurpose').value;
+        if(!name || !purpose) return alert("请填写姓名和目的");
+        
+        const start = parseInt(document.getElementById('mStart').value);
+        const end = parseInt(document.getElementById('mEnd').value);
+        
+        const conflict = bookings.find(b => b.devId===activeDevId && b.date===ctx.date && 
+            ((start>=b.start && start<b.end) || (end>b.start && end<=b.end) || (start<=b.start && end>=b.end)));
+        
+        if(conflict) return alert(`冲突！该时段已被 ${conflict.name} 预约`);
+        
+        bookings.push({ id:Date.now(), devId:activeDevId, date:ctx.date, start, end, name, purpose });
+        save(); updateStatusUI(); renderTimeline(); closeModal();
+    }
+
+    function delBooking() {
+        if(confirm("确定取消？")) {
+            bookings = bookings.filter(b => b.id !== ctx.id);
+            save(); updateStatusUI(); renderTimeline(); closeModal();
+        }
+    }
+
+    // --- 设备管理 ---
+    function openDevMgr() {
+        const list = document.getElementById('devMgrList');
+        list.innerHTML = '';
+        devices.forEach((d, i) => {
+            const div = document.createElement('div');
+            div.style.padding = '8px'; div.style.borderBottom = '1px solid #eee'; div.style.display='flex'; div.style.justifyContent='space-between';
+            div.innerHTML = `<span>${d.name}</span> <div><select onchange="updSt(${i}, this.value)" style="margin-right:5px;"><option value="idle" ${d.status=='idle'?'selected':''}>正常</option><option value="maintenance" ${d.status=='maintenance'?'selected':''}>维修</option></select><button onclick="delDev(${i})" style="background:#ef5350;color:white;padding:2px 6px;">×</button></div>`;
+            list.appendChild(div);
+        });
+        document.getElementById('devModal').style.display = 'flex';
+    }
+    function updSt(i, v) { devices[i].status=v; save(); updateStatusUI(); renderTimeline(); }
+    function addDev() {
+        const n = document.getElementById('newDevName').value;
+        if(n) { devices.push({id:Date.now(), name:n, status:'idle'}); save(); openDevMgr(); updateStatusUI(); }
+    }
+    function delDev(i) {
+        if(confirm("删除？")) {
+            const id = devices[i].id;
+            devices.splice(i,1); bookings=bookings.filter(b=>b.devId!==id);
+            save(); openDevMgr(); updateStatusUI(); renderTimeline();
+        }
+    }
+</script>
+</body>
+</html>
